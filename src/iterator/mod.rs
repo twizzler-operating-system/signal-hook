@@ -57,13 +57,20 @@
 //! }
 //! ```
 
+#![allow(unused_imports)]
+
 pub mod backend;
 pub mod exfiltrator;
 
 use std::borrow::Borrow;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::io::{Error, ErrorKind, Read};
+
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+
+#[cfg(not(unix))]
+use std::io::PipeReader;
 
 use libc::{self, c_int};
 
@@ -126,7 +133,66 @@ use self::exfiltrator::{Exfiltrator, SignalOnly};
 /// # Ok(())
 /// # }
 /// ```
+#[cfg(unix)]
 pub struct SignalsInfo<E: Exfiltrator = SignalOnly>(SignalDelivery<UnixStream, E>);
+
+/// The main structure of the module, representing interest in some signals.
+///
+/// Unlike the helpers in other modules, this registers the signals when created and unregisters
+/// them on drop. It provides the pending signals during its lifetime, either in batches or as an
+/// infinite iterator.
+///
+/// Most users will want to use it through the [`Signals`] type alias for simplicity.
+///
+/// # Multiple threads
+///
+/// Instances of this struct can be [sent][std::marker::Send] to other threads. In a multithreaded
+/// application this can be used to dedicate a separate thread for signal handling. In this case
+/// you should get a [`Handle`] using the [`handle`][Signals::handle] method before sending the
+/// `Signals` instance to a background thread. With the handle you will be able to shut down the
+/// background thread later, or to operatively add more signals.
+///
+/// The controller handle can be shared between as many threads as you like using its
+/// [`clone`][Handle::clone] method.
+///
+/// # Exfiltrators
+///
+/// The [`SignalOnly`] provides only the signal number. There are further exfiltrators available in
+/// the [`exfiltrator`] module. Note that some of them are behind feature flags that need to be
+/// enabled.
+///
+/// # Examples
+///
+/// ```rust
+/// # extern crate signal_hook;
+/// #
+/// # use std::io::Error;
+/// # use std::thread;
+/// use signal_hook::consts::signal::*;
+/// use signal_hook::iterator::Signals;
+///
+/// #
+/// # fn main() -> Result<(), Error> {
+/// let mut signals = Signals::new(&[SIGUSR1, SIGUSR2])?;
+/// let handle = signals.handle();
+/// let thread = thread::spawn(move || {
+///     for signal in &mut signals {
+///         match signal {
+///             SIGUSR1 => {},
+///             SIGUSR2 => {},
+///             _ => unreachable!(),
+///         }
+///     }
+/// });
+///
+/// // Some time later...
+/// handle.close();
+/// thread.join().unwrap();
+/// # Ok(())
+/// # }
+/// ```
+#[cfg(not(unix))]
+pub struct SignalsInfo<E: Exfiltrator = SignalOnly>(SignalDelivery<PipeReader, E>);
 
 impl<E: Exfiltrator> SignalsInfo<E> {
     /// Creates the `Signals` structure.
@@ -148,7 +214,10 @@ impl<E: Exfiltrator> SignalsInfo<E> {
         I: IntoIterator<Item = S>,
         S: Borrow<c_int>,
     {
+        #[cfg(unix)]
         let (read, write) = UnixStream::pair()?;
+        #[cfg(not(unix))]
+        let (read, write) = std::io::pipe()?;
         Ok(SignalsInfo(SignalDelivery::with_pipe(
             read,
             write,
@@ -181,7 +250,27 @@ impl<E: Exfiltrator> SignalsInfo<E> {
     /// Block until the stream contains some bytes.
     ///
     /// Returns true if it was possible to read a byte and false otherwise.
+    #[cfg(unix)]
     fn has_signals(read: &mut UnixStream) -> Result<bool, Error> {
+        loop {
+            match read.read(&mut [0u8]) {
+                Ok(num_read) => break Ok(num_read > 0),
+                // If we get an EINTR error it is fine to retry reading from the stream.
+                // Otherwise we should pass on the error to the caller.
+                Err(error) => {
+                    if error.kind() != ErrorKind::Interrupted {
+                        break Err(error);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Block until the stream contains some bytes.
+    ///
+    /// Returns true if it was possible to read a byte and false otherwise.
+    #[cfg(not(unix))]
+    fn has_signals(read: &mut PipeReader) -> Result<bool, Error> {
         loop {
             match read.read(&mut [0u8]) {
                 Ok(num_read) => break Ok(num_read > 0),
@@ -265,7 +354,7 @@ impl<E: Exfiltrator> SignalsInfo<E> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn forever(&mut self) -> Forever<E> {
+    pub fn forever(&mut self) -> Forever<'_, E> {
         Forever(RefSignalIterator::new(&mut self.0))
     }
 
@@ -296,7 +385,11 @@ impl<'a, E: Exfiltrator> IntoIterator for &'a mut SignalsInfo<E> {
 }
 
 /// An infinite iterator of arriving signals.
+#[cfg(unix)]
 pub struct Forever<'a, E: Exfiltrator>(RefSignalIterator<'a, UnixStream, E>);
+/// An infinite iterator of arriving signals.
+#[cfg(not(unix))]
+pub struct Forever<'a, E: Exfiltrator>(RefSignalIterator<'a, PipeReader, E>);
 
 impl<'a, E: Exfiltrator> Iterator for Forever<'a, E> {
     type Item = E::Output;

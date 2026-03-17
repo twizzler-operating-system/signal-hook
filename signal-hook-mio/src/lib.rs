@@ -60,7 +60,8 @@ macro_rules! implement_signals_with_pipe {
                 I: IntoIterator<Item = S>,
                 S: Borrow<c_int>,
             {
-                let (read, write) = Pipe::pair()?;
+                //let (read, write) = Pipe::pair()?;
+                let (write, read) = mio::unix::pipe::new()?;
                 let delivery = SignalDelivery::with_pipe(read, write, exfiltrator, signals)?;
                 Ok(Self(delivery))
             }
@@ -161,7 +162,7 @@ pub mod v1_0 {
     use mio::{Interest, Registry, Token};
     use mio_1_0 as mio;
 
-    implement_signals_with_pipe!(mio::net::UnixStream);
+    implement_signals_with_pipe!(mio::unix::pipe::Receiver);
 
     impl Source for Signals {
         fn register(
