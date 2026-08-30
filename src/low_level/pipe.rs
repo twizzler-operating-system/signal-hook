@@ -76,9 +76,9 @@
 //! ```
 
 use std::io::{Error, ErrorKind};
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "twizzler")))]
 use std::os::unix::io::{AsRawFd, IntoRawFd, RawFd};
-#[cfg(not(unix))]
+#[cfg(any(not(unix), target_os = "twizzler"))]
 use std::os::fd::{AsRawFd, IntoRawFd, RawFd};
 
 use libc::{self, c_int};

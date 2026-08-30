@@ -66,10 +66,10 @@ use std::borrow::Borrow;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::io::{Error, ErrorKind, Read};
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "twizzler")))]
 use std::os::unix::net::UnixStream;
 
-#[cfg(not(unix))]
+#[cfg(any(not(unix), target_os = "twizzler"))]
 use std::io::PipeReader;
 
 use libc::{self, c_int};
@@ -133,7 +133,7 @@ use self::exfiltrator::{Exfiltrator, SignalOnly};
 /// # Ok(())
 /// # }
 /// ```
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "twizzler")))]
 pub struct SignalsInfo<E: Exfiltrator = SignalOnly>(SignalDelivery<UnixStream, E>);
 
 /// The main structure of the module, representing interest in some signals.
@@ -191,7 +191,7 @@ pub struct SignalsInfo<E: Exfiltrator = SignalOnly>(SignalDelivery<UnixStream, E
 /// # Ok(())
 /// # }
 /// ```
-#[cfg(not(unix))]
+#[cfg(any(not(unix), target_os = "twizzler"))]
 pub struct SignalsInfo<E: Exfiltrator = SignalOnly>(SignalDelivery<PipeReader, E>);
 
 impl<E: Exfiltrator> SignalsInfo<E> {
@@ -214,9 +214,9 @@ impl<E: Exfiltrator> SignalsInfo<E> {
         I: IntoIterator<Item = S>,
         S: Borrow<c_int>,
     {
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "twizzler")))]
         let (read, write) = UnixStream::pair()?;
-        #[cfg(not(unix))]
+        #[cfg(any(not(unix), target_os = "twizzler"))]
         let (read, write) = std::io::pipe()?;
         Ok(SignalsInfo(SignalDelivery::with_pipe(
             read,
@@ -250,7 +250,7 @@ impl<E: Exfiltrator> SignalsInfo<E> {
     /// Block until the stream contains some bytes.
     ///
     /// Returns true if it was possible to read a byte and false otherwise.
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "twizzler")))]
     fn has_signals(read: &mut UnixStream) -> Result<bool, Error> {
         loop {
             match read.read(&mut [0u8]) {
@@ -269,7 +269,7 @@ impl<E: Exfiltrator> SignalsInfo<E> {
     /// Block until the stream contains some bytes.
     ///
     /// Returns true if it was possible to read a byte and false otherwise.
-    #[cfg(not(unix))]
+    #[cfg(any(not(unix), target_os = "twizzler"))]
     fn has_signals(read: &mut PipeReader) -> Result<bool, Error> {
         loop {
             match read.read(&mut [0u8]) {
@@ -385,10 +385,10 @@ impl<'a, E: Exfiltrator> IntoIterator for &'a mut SignalsInfo<E> {
 }
 
 /// An infinite iterator of arriving signals.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "twizzler")))]
 pub struct Forever<'a, E: Exfiltrator>(RefSignalIterator<'a, UnixStream, E>);
 /// An infinite iterator of arriving signals.
-#[cfg(not(unix))]
+#[cfg(any(not(unix), target_os = "twizzler"))]
 pub struct Forever<'a, E: Exfiltrator>(RefSignalIterator<'a, PipeReader, E>);
 
 impl<'a, E: Exfiltrator> Iterator for Forever<'a, E> {
